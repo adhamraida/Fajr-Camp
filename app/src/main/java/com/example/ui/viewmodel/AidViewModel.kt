@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 sealed class AuthGateState {
     data object Loading : AuthGateState()
     data object SignedOut : AuthGateState()
+    data class Error(val message: String) : AuthGateState()
     data class Pending(val user: AppUser) : AuthGateState()
     data class Approved(val user: AppUser) : AuthGateState()
 }
@@ -128,15 +129,21 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
     val authGateState: StateFlow<AuthGateState> = combine(
         _firebaseUser,
         _currentAppUser,
-        _isCheckingRole
-    ) { fbUser, appUser, checking ->
+        _isCheckingRole,
+        _authError
+    ) { fbUser, appUser, checking, authErr ->
         when {
             fbUser == null -> AuthGateState.SignedOut
-            checking || appUser == null -> AuthGateState.Loading
-            appUser.userRole == UserRole.PENDING -> AuthGateState.Pending(appUser)
-            else -> AuthGateState.Approved(appUser)
+            appUser != null -> if (appUser.userRole == UserRole.PENDING) {
+                AuthGateState.Pending(appUser)
+            } else {
+                AuthGateState.Approved(appUser)
+            }
+            checking -> AuthGateState.Loading
+            !authErr.isNullOrBlank() -> AuthGateState.Error(authErr)
+            else -> AuthGateState.Loading
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AuthGateState.Loading)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AuthGateState.Loading)
 
     val isAdmin: StateFlow<Boolean> = combine(_currentAppUser, _firebaseUser) { appUser, fbUser ->
         val isMaster = fbUser?.isEmailVerified == true &&
@@ -233,11 +240,18 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onUserSignedIn(fbUser: FirebaseUser) {
-        _isCheckingRole.value = true
+        if (_currentAppUser.value?.uid != fbUser.uid) {
+            _isCheckingRole.value = true
+        }
         _authError.value = null
         userDocJob?.cancel()
         userDocJob = viewModelScope.launch {
             repository.ensureUserDocument(fbUser)
+                .onSuccess { ensured ->
+                    if (_currentAppUser.value == null) {
+                        _currentAppUser.value = ensured
+                    }
+                }
                 .onFailure { err ->
                     _authError.value = err.localizedMessage ?: "تعذر التحقق من صلاحيات الحساب"
                 }
@@ -247,7 +261,9 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
                     _isCheckingRole.value = false
                 }
                 .collect { appUser ->
-                    _currentAppUser.value = appUser
+                    if (appUser != null) {
+                        _currentAppUser.value = appUser
+                    }
                     _isCheckingRole.value = false
                     if (appUser != null && (appUser.userRole == UserRole.ADMIN || appUser.userRole == UserRole.VIEWER)) {
                         startCampSync(appUser.userRole == UserRole.ADMIN)
@@ -258,8 +274,19 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncCurrentAuthUser() {
+        val current = Firebase.auth.currentUser
+        if (current != null) {
+            _firebaseUser.value = current
+            if (_currentAppUser.value?.uid != current.uid || userDocJob?.isActive != true) {
+                onUserSignedIn(current)
+            }
+        }
+    }
+
     fun refreshAuthRole() {
-        val fbUser = _firebaseUser.value ?: return
+        val fbUser = _firebaseUser.value ?: Firebase.auth.currentUser ?: return
+        _firebaseUser.value = fbUser
         onUserSignedIn(fbUser)
     }
 
