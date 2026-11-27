@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Registered user account with admin-controlled approval role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["pending", "viewer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "photoUrl", "role", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Master camp family registry record with head, spouse, children, categories, and notes.",
+      "type": "object",
+      "properties": {
+        "n": { "type": "integer" },
+        "name": { "type": "string" },
+        "id": { "type": "string" },
+        "dob": { "type": "string" },
+        "sex": { "type": "string" },
+        "status": { "type": "string" },
+        "wname": { "type": "string" },
+        "wid": { "type": "string" },
+        "wdob": { "type": "string" },
+        "m": { "type": "integer" },
+        "f": { "type": "integer" },
+        "size": { "type": "integer" },
+        "kids": { "type": "array" },
+        "cat": { "type": "string" },
+        "note": { "type": "string" },
+        "tel": { "type": "string" },
+        "tel2": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "schemaVersion": { "type": "integer" },
+        "customFields": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "n", "name", "id", "dob", "sex", "status", "wname", "wid", "wdob",
+        "m", "f", "size", "kids", "cat", "note", "tel", "tel2", "updatedBy",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Aid distribution project or cycle with target categories, mode, and progress counters.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "date": { "type": "string" },
+        "type": { "type": "string" },
+        "k": { "type": "integer" },
+        "roundNumber": { "type": "integer" },
+        "cycleName": { "type": "string" },
+        "note": { "type": "string" },
+        "tg": { "type": "array" },
+        "mode": { "type": "string", "enum": ["prio", "only"] },
+        "totalBeneficiaries": { "type": "integer" },
+        "deliveredCount": { "type": "integer" },
+        "schemaVersion": { "type": "integer" },
+        "customFields": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "date", "type", "k", "roundNumber", "cycleName", "note",
+        "tg", "mode", "totalBeneficiaries", "deliveredCount", "createdAt", "updatedAt"
+      ]
+    },
+    "ProjectEntry": {
+      "title": "ProjectEntry",
+      "description": "Beneficiary assignment and delivery status (self vs proxy) inside a project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "familyDocId": { "type": "string" },
+        "familyN": { "type": "integer" },
+        "familyName": { "type": "string" },
+        "familyNationalId": { "type": "string" },
+        "familySize": { "type": "integer" },
+        "got": { "type": "boolean" },
+        "gotAt": { "type": "string" },
+        "recipientType": { "type": "string", "enum": ["", "SELF", "PROXY"] },
+        "proxyName": { "type": "string" },
+        "proxyNationalId": { "type": "string" },
+        "proxyRelation": { "type": "string" },
+        "aidItem": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unit": { "type": "string" },
+        "notes": { "type": "string" },
+        "addedAt": { "type": "string" },
+        "schemaVersion": { "type": "integer" },
+        "customFields": { "type": "object" },
+        "deliveredTimestamp": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "familyDocId", "familyN", "familyName", "familyNationalId",
+        "familySize", "got", "gotAt", "recipientType", "proxyName", "proxyNationalId",
+        "proxyRelation", "aidItem", "quantity", "unit", "notes", "addedAt", "updatedAt"
+      ]
+    },
+    "CampModuleConfig": {
+      "title": "CampModuleConfig",
+      "description": "Extensible camp configuration and future feature definitions.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer" },
+        "customFamilyKeys": { "type": "array" },
+        "extraProjectTypes": { "type": "array" },
+        "extraStatuses": { "type": "array" },
+        "settings": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable activity audit log entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "action": { "type": "string" },
+        "target": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "action", "target", "at"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "User approval status and RBAC role."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Master camp families registry."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Aid distribution projects and rounds."
+    },
+    "/project_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/ProjectEntry" },
+      "description": "Project beneficiary entries and delivery tracking."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CampModuleConfig" },
+      "description": "Extensible module settings and custom field templates."
+    },
+    "/audit/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable activity audit trail."
+    }
+  }
+}

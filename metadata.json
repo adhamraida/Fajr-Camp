@@ -1,0 +1,6 @@
+{
+  "name": "مخيم الفجر",
+  "description": "منظومة مخيم الفجر لإدارة سجل الأسر، مشاريع ودورات تسليم المساعدات، الترشيح العادل، والمزامنة السحابية بصلاحيات الإدارة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

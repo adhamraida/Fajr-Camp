@@ -1,0 +1,294 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isMasterAdminEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'adham.raida@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isMasterAdminEmail() ||
+        (userDocExists() && userRole() == 'admin')
+      );
+    }
+
+    function isApprovedUser() {
+      return isSignedIn() && (
+        isMasterAdminEmail() ||
+        (userDocExists() && userRole() in ['admin', 'viewer'])
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAppUser(data, userId) {
+      return data.uid is string && data.uid == userId &&
+             data.email is string && data.email.size() <= 180 &&
+             data.displayName is string && data.displayName.size() <= 120 &&
+             data.photoUrl is string && data.photoUrl.size() <= 500 &&
+             data.role is string && data.role in ['pending', 'viewer', 'admin'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomFields(data) {
+      return !('customFields' in data) || (data.customFields is map && data.customFields.size() <= 50);
+    }
+
+    function isValidSchemaVersion(data) {
+      return !('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 1000);
+    }
+
+    function isValidFamily(data) {
+      return data.n is int && data.n >= 1 && data.n <= 1000000 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+             data.id is string && data.id.size() <= 40 &&
+             data.dob is string && data.dob.size() <= 20 &&
+             data.sex is string && data.sex in ['ذكر', 'انثى'] &&
+             data.status is string && data.status.size() <= 50 &&
+             data.wname is string && data.wname.size() <= 140 &&
+             data.wid is string && data.wid.size() <= 40 &&
+             data.wdob is string && data.wdob.size() <= 20 &&
+             data.m is int && data.m >= 0 && data.m <= 100 &&
+             data.f is int && data.f >= 0 && data.f <= 100 &&
+             data.size is int && data.size >= 0 && data.size <= 200 &&
+             data.kids is list && data.kids.size() <= 30 &&
+             data.cat is string && data.cat.size() <= 200 &&
+             data.note is string && data.note.size() <= 1000 &&
+             data.tel is string && data.tel.size() <= 30 &&
+             data.tel2 is string && data.tel2.size() <= 30 &&
+             data.updatedBy is string && data.updatedBy.size() <= 180 &&
+             isValidSchemaVersion(data) &&
+             isValidCustomFields(data) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProject(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+             data.date is string && data.date.size() <= 20 &&
+             data.type is string && data.type.size() <= 80 &&
+             data.k is int && data.k >= 0 && data.k <= 100000 &&
+             (!('roundNumber' in data) || (data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 10000)) &&
+             (!('cycleName' in data) || (data.cycleName is string && data.cycleName.size() <= 120)) &&
+             data.note is string && data.note.size() <= 1000 &&
+             data.tg is list && data.tg.size() <= 30 &&
+             (data.tg.size() == 0 || data.tg[0] is string) &&
+             data.mode is string && data.mode in ['prio', 'only'] &&
+             data.totalBeneficiaries is int && data.totalBeneficiaries >= 0 && data.totalBeneficiaries <= 100000 &&
+             data.deliveredCount is int && data.deliveredCount >= 0 && data.deliveredCount <= 100000 &&
+             isValidSchemaVersion(data) &&
+             isValidCustomFields(data) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProjectEntry(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             isValidId(data.familyDocId) &&
+             data.familyN is int && data.familyN >= 1 && data.familyN <= 1000000 &&
+             data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 140 &&
+             data.familyNationalId is string && data.familyNationalId.size() <= 40 &&
+             data.familySize is int && data.familySize >= 0 && data.familySize <= 200 &&
+             data.got is bool &&
+             data.gotAt is string && data.gotAt.size() <= 30 &&
+             data.recipientType is string && data.recipientType in ['', 'SELF', 'PROXY'] &&
+             data.proxyName is string && data.proxyName.size() <= 120 &&
+             (!data.got || data.recipientType != 'PROXY' || data.proxyName.size() >= 1) &&
+             data.proxyNationalId is string && data.proxyNationalId.size() <= 40 &&
+             data.proxyRelation is string && data.proxyRelation.size() <= 60 &&
+             data.aidItem is string && data.aidItem.size() <= 120 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 10000 &&
+             data.unit is string && data.unit.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.addedAt is string && data.addedAt.size() <= 30 &&
+             isValidSchemaVersion(data) &&
+             isValidCustomFields(data) &&
+             (!('deliveredTimestamp' in data) || data.deliveredTimestamp == null || (data.deliveredTimestamp is timestamp && data.deliveredTimestamp <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAudit(data) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 180 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+             data.target is string && data.target.size() <= 200 &&
+             data.at is timestamp && data.at <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidAppUser(incoming(), userId) &&
+                       (isMasterAdminEmail() ? incoming().role == 'admin' : incoming().role == 'pending');
+
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       isValidAppUser(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       !(userId == request.auth.uid && incoming().role != 'admin') &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /families/{familyId} {
+      allow get: if isValidId(familyId) && isApprovedUser();
+      allow list: if isApprovedUser();
+
+      allow create: if isAdmin() &&
+                       isValidId(familyId) &&
+                       incoming().keys().hasAll([
+                         'n', 'name', 'id', 'dob', 'sex', 'status', 'wname', 'wid', 'wdob',
+                         'm', 'f', 'size', 'kids', 'cat', 'note', 'tel', 'tel2', 'updatedBy',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'n', 'name', 'id', 'dob', 'sex', 'status', 'wname', 'wid', 'wdob',
+                         'm', 'f', 'size', 'kids', 'cat', 'note', 'tel', 'tel2', 'updatedBy',
+                         'schemaVersion', 'customFields', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFamily(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(familyId) &&
+                       isValidFamily(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'n', 'name', 'id', 'dob', 'sex', 'status', 'wname', 'wid', 'wdob',
+                         'm', 'f', 'size', 'kids', 'cat', 'note', 'tel', 'tel2', 'updatedBy',
+                         'schemaVersion', 'customFields', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(familyId);
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isApprovedUser();
+      allow list: if isApprovedUser();
+
+      allow create: if isAdmin() &&
+                       isValidId(projectId) &&
+                       incoming().keys().hasAll([
+                         'name', 'date', 'type', 'k', 'roundNumber', 'cycleName', 'note',
+                         'tg', 'mode', 'totalBeneficiaries', 'deliveredCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'date', 'type', 'k', 'roundNumber', 'cycleName', 'note',
+                         'tg', 'mode', 'totalBeneficiaries', 'deliveredCount',
+                         'schemaVersion', 'customFields', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidProject(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(projectId) &&
+                       isValidProject(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'date', 'type', 'k', 'roundNumber', 'cycleName', 'note',
+                         'tg', 'mode', 'totalBeneficiaries', 'deliveredCount',
+                         'schemaVersion', 'customFields', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    match /project_entries/{entryId} {
+      allow get: if isValidId(entryId) && isApprovedUser();
+      allow list: if isApprovedUser();
+
+      allow create: if isAdmin() &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll([
+                         'projectId', 'familyDocId', 'familyN', 'familyName', 'familyNationalId',
+                         'familySize', 'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
+                         'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes', 'addedAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'projectId', 'familyDocId', 'familyN', 'familyName', 'familyNationalId',
+                         'familySize', 'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
+                         'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes', 'addedAt',
+                         'schemaVersion', 'customFields', 'deliveredTimestamp', 'updatedAt'
+                       ]) &&
+                       isValidProjectEntry(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
+
+      allow update: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidProjectEntry(incoming()) &&
+                       incoming().projectId == existing().projectId &&
+                       incoming().familyDocId == existing().familyDocId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'familyN', 'familyName', 'familyNationalId', 'familySize',
+                         'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
+                         'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes',
+                         'schemaVersion', 'customFields', 'deliveredTimestamp', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create, update: if isValidId(settingId) &&
+                               isAdmin() &&
+                               isValidSchemaVersion(incoming()) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /audit/{auditId} {
+      allow get: if isValidId(auditId) && isApprovedUser();
+      allow list: if isApprovedUser();
+
+      allow create: if isAdmin() &&
+                       isValidId(auditId) &&
+                       incoming().keys().hasAll(['uid', 'email', 'action', 'target', 'at']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'action', 'target', 'at']) &&
+                       isValidAudit(incoming());
+
+      allow update, delete: if false;
+    }
+  }
+}
