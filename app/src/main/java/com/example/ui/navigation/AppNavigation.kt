@@ -344,6 +344,7 @@ fun AlFajrMainShell(
             initialProject = editingProject,
             families = allFamilies,
             suggestedNextRound = suggestedRound,
+            isBusy = isBusy,
             onDismiss = {
                 showNewProjectForm = false
                 editingProject = null

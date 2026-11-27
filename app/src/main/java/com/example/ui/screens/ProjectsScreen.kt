@@ -9,10 +9,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,11 +29,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -467,6 +474,7 @@ fun ProjectFormDialog(
     initialProject: Project?,
     families: List<Family>,
     suggestedNextRound: Int,
+    isBusy: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (Project, Boolean, Boolean) -> Unit
 ) {
@@ -489,94 +497,148 @@ fun ProjectFormDialog(
         CampLogic.targetOptions(families, initialProject?.tg.orEmpty())
     }
 
+    fun buildValidatedProject(): Project? {
+        val cleanName = name.trim()
+        val cleanDate = CampLogic.parseDateInput(date)
+        if (cleanName.isBlank()) {
+            errorText = "اكتب اسم المشروع أولاً"
+            return null
+        }
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate)) {
+            errorText = "اختر تاريخ المشروع بصيغة YYYY-MM-DD"
+            return null
+        }
+        errorText = null
+        val roundNum = CampLogic.digitsOnly(roundText).toIntOrNull()?.coerceIn(1, 10000) ?: 1
+        val kVal = CampLogic.digitsOnly(kText).toIntOrNull()?.coerceIn(0, 100000) ?: 0
+        return Project(
+            docId = initialProject?.docId.orEmpty(),
+            name = cleanName,
+            date = cleanDate,
+            type = type.trim(),
+            k = kVal,
+            roundNumber = roundNum,
+            cycleName = cycleName.trim().ifBlank { "الدورة $roundNum" },
+            note = note.trim(),
+            tg = selectedTargets.toList(),
+            mode = mode,
+            totalBeneficiaries = initialProject?.totalBeneficiaries ?: 0,
+            deliveredCount = initialProject?.deliveredCount ?: 0,
+            schemaVersion = maxOf(initialProject?.schemaVersion ?: 2, 2),
+            customFields = initialProject?.customFields.orEmpty()
+        )
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding(),
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 TopAppBar(
                     title = { Text(if (isNew) "مشروع توزيع جديد" else "تعديل المشروع", fontWeight = FontWeight.Bold) },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) {
+                        IconButton(onClick = onDismiss, enabled = !isBusy) {
                             Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                buildValidatedProject()?.let { onSave(it, isNew, isNew) }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("top_save_project_button")
+                        ) {
+                            Text(
+                                text = if (isNew) "التالي: ترشيح" else "حفظ",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 )
             },
             bottomBar = {
-                fun buildValidatedProject(): Project? {
-                    val cleanName = name.trim()
-                    val cleanDate = CampLogic.parseDateInput(date)
-                    if (cleanName.isBlank()) {
-                        errorText = "اكتب اسم المشروع"
-                        return null
-                    }
-                    if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate)) {
-                        errorText = "اختر تاريخ المشروع بصيغة YYYY-MM-DD"
-                        return null
-                    }
-                    val roundNum = CampLogic.digitsOnly(roundText).toIntOrNull()?.coerceIn(1, 10000) ?: 1
-                    val kVal = CampLogic.digitsOnly(kText).toIntOrNull()?.coerceIn(0, 100000) ?: 0
-                    return Project(
-                        docId = initialProject?.docId.orEmpty(),
-                        name = cleanName,
-                        date = cleanDate,
-                        type = type.trim(),
-                        k = kVal,
-                        roundNumber = roundNum,
-                        cycleName = cycleName.trim().ifBlank { "الدورة $roundNum" },
-                        note = note.trim(),
-                        tg = selectedTargets.toList(),
-                        mode = mode,
-                        totalBeneficiaries = initialProject?.totalBeneficiaries ?: 0,
-                        deliveredCount = initialProject?.deliveredCount ?: 0,
-                        schemaVersion = maxOf(initialProject?.schemaVersion ?: 2, 2),
-                        customFields = initialProject?.customFields.orEmpty()
-                    )
-                }
-                Surface(shadowElevation = 6.dp) {
+                Surface(
+                    shadowElevation = 8.dp,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isNew) {
-                            TextButton(onClick = onDismiss) {
-                                Text("إلغاء")
-                            }
                             OutlinedButton(
                                 onClick = { buildValidatedProject()?.let { onSave(it, true, false) } },
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .testTag("save_project_button")
                             ) {
-                                Text("حفظ فقط")
+                                Text("حفظ فقط", maxLines = 1)
                             }
                             Button(
                                 onClick = { buildValidatedProject()?.let { onSave(it, true, true) } },
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .weight(1.2f)
-                                    .height(50.dp)
+                                    .weight(1.35f)
+                                    .height(48.dp)
                                     .testTag("save_and_nominate_button")
                             ) {
-                                Text("حفظ وترشيح", fontWeight = FontWeight.Bold)
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("حفظ وترشيح", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         } else {
-                            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(50.dp)) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
                                 Text("إلغاء")
                             }
                             Button(
                                 onClick = { buildValidatedProject()?.let { onSave(it, false, false) } },
+                                enabled = !isBusy,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
+                                    .weight(1.3f)
+                                    .height(48.dp)
                                     .testTag("save_project_button")
                             ) {
-                                Text("حفظ التعديلات", fontWeight = FontWeight.Bold)
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Text("حفظ التعديلات", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -592,7 +654,11 @@ fun ProjectFormDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (errorText != null) {
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(errorText.orEmpty(), color = DangerRed, modifier = Modifier.padding(12.dp))
                     }
                 }
@@ -707,6 +773,44 @@ fun ProjectFormDialog(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Spacer(Modifier.height(4.dp))
+                if (isNew) {
+                    Button(
+                        onClick = { buildValidatedProject()?.let { onSave(it, true, true) } },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("inline_save_and_nominate_button")
+                    ) {
+                        Icon(Icons.Rounded.GroupAdd, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("حفظ المشروع والانتقال لترشيح المستفيدين", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { buildValidatedProject()?.let { onSave(it, true, false) } },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("inline_save_project_button")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("حفظ المشروع فقط بدون ترشيح")
+                    }
+                } else {
+                    Button(
+                        onClick = { buildValidatedProject()?.let { onSave(it, false, false) } },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text("حفظ التعديلات", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }
