@@ -21,9 +21,11 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -142,8 +144,9 @@ class AidRepository(private val context: Context) {
                     compareBy<AppUser> {
                         when (it.userRole) {
                             UserRole.PENDING -> 0
-                            UserRole.VIEWER -> 1
-                            UserRole.ADMIN -> 2
+                            UserRole.DISTRIBUTOR -> 1
+                            UserRole.VIEWER -> 2
+                            UserRole.ADMIN -> 3
                         }
                     }.thenBy { it.email }
                 )
@@ -505,55 +508,109 @@ class AidRepository(private val context: Context) {
         unit: String,
         notes: String,
         actorUid: String,
-        actorEmail: String
-    ): Result<Unit> = runCatching {
-        val cleanProxyName = if (got && recipientType == RecipientType.PROXY) proxyName.trim().take(120) else ""
-        if (got && recipientType == RecipientType.PROXY && cleanProxyName.isBlank()) {
-            throw IllegalArgumentException("يرجى إدخال اسم المستلم بالإنابة")
-        }
-        val gotAt = if (got) CampLogic.todayIso() else ""
-        val entryUpdate = hashMapOf<String, Any?>(
-            "got" to got,
-            "gotAt" to gotAt,
-            "recipientType" to if (got) recipientType.code else "",
-            "proxyName" to cleanProxyName,
-            "proxyNationalId" to if (got && recipientType == RecipientType.PROXY) CampLogic.digitsOnly(proxyNationalId).take(40) else "",
-            "proxyRelation" to if (got && recipientType == RecipientType.PROXY) proxyRelation.trim().take(60) else "",
-            "aidItem" to aidItem.trim().ifBlank { project.type.ifBlank { "مساعدة" } }.take(120),
-            "quantity" to quantity.coerceIn(1, 10000),
-            "unit" to unit.trim().ifBlank { "طرد" }.take(40),
-            "notes" to notes.trim().take(500),
-            "deliveredTimestamp" to if (got) FieldValue.serverTimestamp() else null,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        val newDelivered = currentProjectEntries.count {
-            if (it.docId == entry.docId) got else it.got
-        }
-
-        val batch = db.batch()
-        batch.update(entriesCol().document(entry.docId), entryUpdate)
-        batch.update(
-            projectsCol().document(project.docId),
-            mapOf(
-                "totalBeneficiaries" to currentProjectEntries.size,
-                "deliveredCount" to newDelivered,
+        actorEmail: String,
+        actorName: String,
+        preventDuplicateOverwrite: Boolean = false
+    ): Result<Unit> {
+        return try {
+            val cleanProxyName = if (got && recipientType == RecipientType.PROXY) proxyName.trim().take(120) else ""
+            if (got && recipientType == RecipientType.PROXY && cleanProxyName.isBlank()) {
+                throw IllegalArgumentException("يرجى إدخال اسم المستلم بالإنابة")
+            }
+            val gotAt = if (got) CampLogic.todayIso() else ""
+            val cleanActorName = actorName.trim().ifBlank { actorEmail.substringBefore('@') }.take(120)
+            val entryUpdate = hashMapOf<String, Any?>(
+                "got" to got,
+                "gotAt" to gotAt,
+                "recipientType" to if (got) recipientType.code else "",
+                "proxyName" to cleanProxyName,
+                "proxyNationalId" to if (got && recipientType == RecipientType.PROXY) CampLogic.digitsOnly(proxyNationalId).take(40) else "",
+                "proxyRelation" to if (got && recipientType == RecipientType.PROXY) proxyRelation.trim().take(60) else "",
+                "aidItem" to aidItem.trim().ifBlank { project.type.ifBlank { "مساعدة" } }.take(120),
+                "quantity" to quantity.coerceIn(1, 10000),
+                "unit" to unit.trim().ifBlank { "طرد" }.take(40),
+                "notes" to notes.trim().take(500),
+                "deliveredTimestamp" to if (got) FieldValue.serverTimestamp() else null,
+                "deliveredByUid" to if (got) actorUid.take(128) else "",
+                "deliveredByEmail" to if (got) actorEmail.trim().take(180) else "",
+                "deliveredByName" to if (got) cleanActorName else "",
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-        )
-        batch.commit().await()
-        val label = when {
-            !got -> "إلغاء تسليم"
-            recipientType == RecipientType.PROXY -> "تسليم بالإنابة ($cleanProxyName)"
-            else -> "تسليم للمستفيد نفسه"
-        }
-        writeAuditLog(actorUid, actorEmail, label, "${entry.familyName} · ${project.name}")
-    }.fold(
-        onSuccess = { Result.success(Unit) },
-        onFailure = { err ->
+            val entryRef = entriesCol().document(entry.docId)
+            val projRef = projectsCol().document(project.docId)
+
+            try {
+                db.runTransaction { tx ->
+                    val entrySnap = tx.get(entryRef)
+                    if (!entrySnap.exists()) {
+                        throw IllegalStateException("لم يعد هذا المستفيد موجوداً في المشروع")
+                    }
+                    val projSnap = tx.get(projRef)
+                    val prevGot = entrySnap.getBoolean("got") == true
+                    if (preventDuplicateOverwrite && got && prevGot) {
+                        val prevBy = entrySnap.getString("deliveredByName").orEmpty()
+                            .ifBlank { entrySnap.getString("deliveredByEmail").orEmpty() }
+                        throw IllegalStateException(
+                            if (prevBy.isNotBlank()) "تم تسليم هذه الأسرة مسبقاً بواسطة $prevBy"
+                            else "تم تسليم هذه الأسرة مسبقاً من مستخدم آخر"
+                        )
+                    }
+                    val delta = when {
+                        !prevGot && got -> 1L
+                        prevGot && !got -> -1L
+                        else -> 0L
+                    }
+                    tx.update(entryRef, entryUpdate)
+                    if (projSnap.exists() && delta != 0L) {
+                        val currentDelivered = projSnap.getLong("deliveredCount") ?: 0L
+                        val nextDelivered = (currentDelivered + delta).coerceIn(0L, 100_000L)
+                        tx.update(
+                            projRef,
+                            mapOf(
+                                "deliveredCount" to nextDelivered,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    null
+                }.await()
+            } catch (txErr: FirebaseFirestoreException) {
+                if (txErr.code != FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    throw txErr
+                }
+                val delta = when {
+                    !entry.got && got -> 1L
+                    entry.got && !got && currentProjectEntries.any { it.got } -> -1L
+                    else -> 0L
+                }
+                val batch = db.batch()
+                batch.update(entryRef, entryUpdate)
+                if (delta != 0L) {
+                    batch.update(
+                        projRef,
+                        mapOf(
+                            "deliveredCount" to FieldValue.increment(delta),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            val label = when {
+                !got -> "إلغاء تسليم"
+                recipientType == RecipientType.PROXY -> "تسليم بالإنابة ($cleanProxyName)"
+                else -> "تسليم للمستفيد نفسه"
+            }
+            writeAuditLog(actorUid, actorEmail, label, "${entry.familyName} · ${project.name}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (err: Exception) {
             handleFirestoreError(err, OperationType.UPDATE, "project_entries/${entry.docId}")
             Result.failure(unwrapFirestoreError(err))
         }
-    )
+    }
 
     suspend fun markAllDeliveredSelf(
         project: Project,

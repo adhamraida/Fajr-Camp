@@ -9,7 +9,7 @@
         "email": { "type": "string" },
         "displayName": { "type": "string" },
         "photoUrl": { "type": "string" },
-        "role": { "type": "string", "enum": ["pending", "viewer", "admin"] },
+        "role": { "type": "string", "enum": ["pending", "viewer", "distributor", "admin"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -100,6 +100,9 @@
         "schemaVersion": { "type": "integer" },
         "customFields": { "type": "object" },
         "deliveredTimestamp": { "type": "string", "format": "date-time" },
+        "deliveredByUid": { "type": "string" },
+        "deliveredByEmail": { "type": "string" },
+        "deliveredByName": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

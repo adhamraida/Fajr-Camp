@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Pending
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -66,8 +68,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.excel.ProjectImportMatchResult
 import com.example.data.logic.CampLogic
 import com.example.data.model.Family
@@ -100,9 +100,11 @@ fun ProjectDetailDialog(
     entries: List<ProjectEntry>,
     families: List<Family>,
     isAdmin: Boolean,
+    canDeliver: Boolean,
     onDismiss: () -> Unit,
     onEditProject: () -> Unit,
     onDeleteProject: () -> Unit,
+    onStartLiveDelivery: () -> Unit,
     onOpenNomination: (Boolean) -> Unit,
     onImportExcel: () -> Unit,
     onExportExcel: () -> Unit,
@@ -136,12 +138,11 @@ fun ProjectDetailDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler { onDismiss() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             modifier = Modifier
@@ -248,6 +249,33 @@ fun ProjectDetailDialog(
                             if (project.note.isNotBlank()) {
                                 Text(project.note, style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                    }
+                }
+
+                // Live Field Delivery Launch Button (Admins & Distributors)
+                if (canDeliver && entries.isNotEmpty()) {
+                    item {
+                        val remaining = (entries.size - deliveredCount).coerceAtLeast(0)
+                        Button(
+                            onClick = onStartLiveDelivery,
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("start_live_delivery_button")
+                        ) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (remaining > 0) {
+                                    "بدء عملية التسليم المباشر (متبقي $remaining)"
+                                } else {
+                                    "مراجعة / تعديل التسليمات (${entries.size})"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -361,6 +389,7 @@ fun ProjectDetailDialog(
                             entry = entry,
                             family = fam,
                             isAdmin = isAdmin,
+                            canDeliver = canDeliver,
                             onDeliverClick = { onDeliverEntryClick(entry) },
                             onRemoveClick = { onRemoveEntry(entry) }
                         )
@@ -397,6 +426,7 @@ private fun ProjectEntryCard(
     entry: ProjectEntry,
     family: Family?,
     isAdmin: Boolean,
+    canDeliver: Boolean,
     onDeliverClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
@@ -409,7 +439,7 @@ private fun ProjectEntryCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = isAdmin, onClick = onDeliverClick)
+            .clickable(enabled = canDeliver, onClick = onDeliverClick)
             .testTag("project_entry_${entry.familyN}")
     ) {
         Row(
@@ -480,16 +510,24 @@ private fun ProjectEntryCard(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
+                    val deliverer = entry.deliveredByName.ifBlank { entry.deliveredByEmail }
+                    if (deliverer.isNotBlank()) {
+                        Text(
+                            text = "سلّمها: $deliverer",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     Text(
-                        text = if (isAdmin) "اضغط لتسجيل التسليم (بنفسه / بالإنابة)" else "بانتظار التسليم",
+                        text = if (canDeliver) "اضغط لتسجيل التسليم (بنفسه / بالإنابة)" else "بانتظار التسليم",
                         style = MaterialTheme.typography.labelSmall,
                         color = PendingSlate
                     )
                 }
             }
 
-            if (isAdmin) {
+            if (canDeliver) {
                 IconButton(onClick = onDeliverClick) {
                     Icon(
                         imageVector = if (entry.got) Icons.Rounded.Edit else Icons.Rounded.Person,
@@ -497,6 +535,8 @@ private fun ProjectEntryCard(
                         tint = FajrPrimary
                     )
                 }
+            }
+            if (isAdmin) {
                 IconButton(onClick = onRemoveClick) {
                     Icon(
                         imageVector = Icons.Rounded.Delete,

@@ -8,7 +8,8 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 enum class UserRole(val code: String, val labelAr: String) {
     PENDING("pending", "بانتظار الموافقة / موقوف"),
     VIEWER("viewer", "مشاهد (قراءة فقط)"),
-    ADMIN("admin", "مدير (تعديل)");
+    DISTRIBUTOR("distributor", "موزّع (تسليم المساعدات)"),
+    ADMIN("admin", "مدير (تحكم كامل)");
 
     companion object {
         fun fromCode(code: String?): UserRole =
@@ -129,6 +130,9 @@ data class ProjectEntry(
     val schemaVersion: Int = 2,
     val customFields: Map<String, String> = emptyMap(),
     val deliveredTimestamp: Timestamp? = null,
+    val deliveredByUid: String = "",
+    val deliveredByEmail: String = "",
+    val deliveredByName: String = "",
     val updatedAt: Timestamp? = null
 )
 

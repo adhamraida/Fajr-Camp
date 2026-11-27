@@ -38,7 +38,14 @@ service cloud.firestore {
     function isApprovedUser() {
       return isSignedIn() && (
         isMasterAdminEmail() ||
-        (userDocExists() && userRole() in ['admin', 'viewer'])
+        (userDocExists() && userRole() in ['admin', 'distributor', 'viewer'])
+      );
+    }
+
+    function canDeliver() {
+      return isSignedIn() && (
+        isMasterAdminEmail() ||
+        (userDocExists() && userRole() in ['admin', 'distributor'])
       );
     }
 
@@ -59,7 +66,7 @@ service cloud.firestore {
              data.email is string && data.email.size() <= 180 &&
              data.displayName is string && data.displayName.size() <= 120 &&
              data.photoUrl is string && data.photoUrl.size() <= 500 &&
-             data.role is string && data.role in ['pending', 'viewer', 'admin'] &&
+             data.role is string && data.role in ['pending', 'viewer', 'distributor', 'admin'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -138,6 +145,9 @@ service cloud.firestore {
              isValidSchemaVersion(data) &&
              isValidCustomFields(data) &&
              (!('deliveredTimestamp' in data) || data.deliveredTimestamp == null || (data.deliveredTimestamp is timestamp && data.deliveredTimestamp <= request.time)) &&
+             (!('deliveredByUid' in data) || (data.deliveredByUid is string && data.deliveredByUid.size() <= 128)) &&
+             (!('deliveredByEmail' in data) || (data.deliveredByEmail is string && data.deliveredByEmail.size() <= 180)) &&
+             (!('deliveredByName' in data) || (data.deliveredByName is string && data.deliveredByName.size() <= 120)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -219,15 +229,24 @@ service cloud.firestore {
                        ]) &&
                        isValidProject(incoming());
 
-      allow update: if isAdmin() &&
-                       isValidId(projectId) &&
+      allow update: if isValidId(projectId) &&
                        isValidProject(incoming()) &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'name', 'date', 'type', 'k', 'roundNumber', 'cycleName', 'note',
-                         'tg', 'mode', 'totalBeneficiaries', 'deliveredCount',
-                         'schemaVersion', 'customFields', 'updatedAt'
-                       ]);
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'date', 'type', 'k', 'roundNumber', 'cycleName', 'note',
+                             'tg', 'mode', 'totalBeneficiaries', 'deliveredCount',
+                             'schemaVersion', 'customFields', 'updatedAt'
+                           ])
+                         ) || (
+                           canDeliver() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'deliveredCount', 'updatedAt'
+                           ])
+                         )
+                       );
 
       allow delete: if isAdmin() && isValidId(projectId);
     }
@@ -247,22 +266,40 @@ service cloud.firestore {
                          'projectId', 'familyDocId', 'familyN', 'familyName', 'familyNationalId',
                          'familySize', 'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
                          'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes', 'addedAt',
-                         'schemaVersion', 'customFields', 'deliveredTimestamp', 'updatedAt'
+                         'schemaVersion', 'customFields', 'deliveredTimestamp',
+                         'deliveredByUid', 'deliveredByEmail', 'deliveredByName', 'updatedAt'
                        ]) &&
                        isValidProjectEntry(incoming()) &&
                        existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId));
 
-      allow update: if isAdmin() &&
-                       isValidId(entryId) &&
+      allow update: if isValidId(entryId) &&
                        isValidProjectEntry(incoming()) &&
                        incoming().projectId == existing().projectId &&
                        incoming().familyDocId == existing().familyDocId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'familyN', 'familyName', 'familyNationalId', 'familySize',
-                         'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
-                         'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes',
-                         'schemaVersion', 'customFields', 'deliveredTimestamp', 'updatedAt'
-                       ]);
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'familyN', 'familyName', 'familyNationalId', 'familySize',
+                             'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
+                             'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes',
+                             'schemaVersion', 'customFields', 'deliveredTimestamp',
+                             'deliveredByUid', 'deliveredByEmail', 'deliveredByName', 'updatedAt'
+                           ])
+                         ) || (
+                           canDeliver() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'got', 'gotAt', 'recipientType', 'proxyName', 'proxyNationalId',
+                             'proxyRelation', 'aidItem', 'quantity', 'unit', 'notes',
+                             'deliveredTimestamp', 'deliveredByUid', 'deliveredByEmail',
+                             'deliveredByName', 'updatedAt'
+                           ]) &&
+                           (
+                             (!incoming().got && (!('deliveredByUid' in incoming()) || incoming().deliveredByUid == '')) ||
+                             (incoming().got && incoming().deliveredByUid == request.auth.uid)
+                           )
+                         )
+                       );
 
       allow delete: if isAdmin() && isValidId(entryId);
     }
@@ -282,7 +319,7 @@ service cloud.firestore {
       allow get: if isValidId(auditId) && isApprovedUser();
       allow list: if isApprovedUser();
 
-      allow create: if isAdmin() &&
+      allow create: if canDeliver() &&
                        isValidId(auditId) &&
                        incoming().keys().hasAll(['uid', 'email', 'action', 'target', 'at']) &&
                        incoming().keys().hasOnly(['uid', 'email', 'action', 'target', 'at']) &&

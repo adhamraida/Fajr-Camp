@@ -112,7 +112,7 @@ fun PendingApprovalScreen(
                     }
 
                     Text(
-                        text = "الوصول إلى سجلات مخيم الفجر يتطلب موافقة الحساب الرئيسي لمدير المخيم وتحديد صلاحيتك (مدير أو مشاهد).",
+                        text = "الوصول إلى سجلات مخيم الفجر يتطلب موافقة الحساب الرئيسي لمدير المخيم وتحديد صلاحيتك (مدير أو موزّع أو مشاهد).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

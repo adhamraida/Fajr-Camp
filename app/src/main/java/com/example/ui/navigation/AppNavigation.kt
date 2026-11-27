@@ -4,9 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assessment
@@ -40,6 +43,7 @@ import com.example.data.model.FamilyWithBenefits
 import com.example.data.model.MainTab
 import com.example.data.model.Project
 import com.example.data.model.ProjectEntry
+import com.example.data.model.RecipientType
 import com.example.ui.screens.AdminUsersDialog
 import com.example.ui.screens.AuditLogDialog
 import com.example.ui.screens.BenefitsReportScreen
@@ -49,6 +53,7 @@ import com.example.ui.screens.DeliveryBottomSheet
 import com.example.ui.screens.FamiliesScreen
 import com.example.ui.screens.FamilyDetailDialog
 import com.example.ui.screens.FamilyFormDialog
+import com.example.ui.screens.LiveDeliveryScreen
 import com.example.ui.screens.NominationDialog
 import com.example.ui.screens.PersonStatementDialog
 import com.example.ui.screens.ProjectDetailDialog
@@ -67,6 +72,7 @@ fun AlFajrMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val canDeliver by viewModel.canDeliver.collectAsStateWithLifecycle()
     val allFamilies by viewModel.families.collectAsStateWithLifecycle()
     val filteredFamilies by viewModel.filteredFamilies.collectAsStateWithLifecycle()
     val familyFilter by viewModel.familyFilter.collectAsStateWithLifecycle()
@@ -81,6 +87,7 @@ fun AlFajrMainShell(
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val syncBadge by viewModel.syncBadge.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val deliveringEntryIds by viewModel.deliveringEntryIds.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.FAMILIES) }
 
@@ -88,10 +95,11 @@ fun AlFajrMainShell(
     var detailFamilyN by remember { mutableStateOf<Int?>(null) }
     var editingFamily by remember { mutableStateOf<Pair<Family?, Pair<String?, String?>>?>(null) }
     var activeProjectId by remember { mutableStateOf<String?>(null) }
+    var liveDeliveryProjectId by remember { mutableStateOf<String?>(null) }
     var editingProject by remember { mutableStateOf<Project?>(null) }
     var showNewProjectForm by remember { mutableStateOf(false) }
     var nominationState by remember { mutableStateOf<Pair<Project, Boolean>?>(null) }
-    var deliveryEntry by remember { mutableStateOf<Pair<Project, ProjectEntry>?>(null) }
+    var deliveryRequest by remember { mutableStateOf<Triple<Project, ProjectEntry, RecipientType?>?>(null) }
     var projectImportPreview by remember { mutableStateOf<Pair<Project, ProjectImportMatchResult>?>(null) }
     var personStatement by remember { mutableStateOf<FamilyWithBenefits?>(null) }
     var showDataMenu by remember { mutableStateOf(false) }
@@ -157,12 +165,12 @@ fun AlFajrMainShell(
         allFamilies.isEmpty() &&
         projects.isEmpty()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
+            Scaffold(
+                bottomBar = {
                 if (!useRail) {
                     NavigationBar {
                         MainTab.entries.forEach { tab ->
@@ -309,11 +317,13 @@ fun AlFajrMainShell(
                 entries = projEntries,
                 families = allFamilies,
                 isAdmin = isAdmin,
+                canDeliver = canDeliver,
                 onDismiss = { activeProjectId = null },
                 onEditProject = { editingProject = proj },
                 onDeleteProject = {
                     viewModel.deleteProject(proj) { activeProjectId = null }
                 },
+                onStartLiveDelivery = { liveDeliveryProjectId = proj.docId },
                 onOpenNomination = { manual -> nominationState = proj to manual },
                 onImportExcel = {
                     importTargetProject = proj
@@ -329,8 +339,46 @@ fun AlFajrMainShell(
                 },
                 onExportExcel = { viewModel.exportProjectExcel(proj) },
                 onMarkAllDeliveredSelf = { viewModel.markAllDeliveredSelf(proj) },
-                onDeliverEntryClick = { entry -> deliveryEntry = proj to entry },
+                onDeliverEntryClick = { entry -> deliveryRequest = Triple(proj, entry, null) },
                 onRemoveEntry = { entry -> viewModel.removeBeneficiaryFromProject(proj, entry) }
+            )
+        }
+    }
+
+    // Live Multi-User Field Delivery Mode
+    liveDeliveryProjectId?.let { pid ->
+        val proj = projects.firstOrNull { it.docId == pid }
+        if (proj != null) {
+            val projEntries = entries.filter { it.projectId == pid }
+            LiveDeliveryScreen(
+                project = proj,
+                entries = projEntries,
+                families = allFamilies,
+                syncBadge = syncBadge,
+                deliveringEntryIds = deliveringEntryIds,
+                onDismiss = { liveDeliveryProjectId = null },
+                onQuickSelfDeliver = { entry ->
+                    viewModel.recordDelivery(
+                        project = proj,
+                        entry = entry,
+                        got = true,
+                        recipientType = RecipientType.SELF,
+                        proxyName = "",
+                        proxyNationalId = "",
+                        proxyRelation = "",
+                        aidItem = entry.aidItem.ifBlank { proj.type.ifBlank { "مساعدة" } },
+                        quantity = entry.quantity.coerceAtLeast(1),
+                        unit = entry.unit.ifBlank { "طرد" },
+                        notes = entry.notes,
+                        preventDuplicateOverwrite = true
+                    )
+                },
+                onQuickProxyDeliver = { entry ->
+                    deliveryRequest = Triple(proj, entry, RecipientType.PROXY)
+                },
+                onOpenDeliveryDetails = { entry ->
+                    deliveryRequest = Triple(proj, entry, null)
+                }
             )
         }
     }
@@ -371,6 +419,7 @@ fun AlFajrMainShell(
             families = allFamilies,
             existingEntries = projEntries,
             historyByFamilyN = historyByFamilyN,
+            isBusy = isBusy,
             onDismiss = { nominationState = null },
             onApprove = { chosen ->
                 viewModel.addBeneficiariesToProject(proj, chosen) {
@@ -381,14 +430,15 @@ fun AlFajrMainShell(
     }
 
     // Delivery Bottom Sheet (Self vs Proxy)
-    deliveryEntry?.let { (proj, entry) ->
+    deliveryRequest?.let { (proj, entry, initialRecType) ->
         val fam = allFamilies.firstOrNull { it.n == entry.familyN }
         DeliveryBottomSheet(
             project = proj,
             entry = entry,
             family = fam,
-            isBusy = isBusy,
-            onDismiss = { deliveryEntry = null },
+            initialRecipientType = initialRecType,
+            isBusy = isBusy || entry.docId in deliveringEntryIds,
+            onDismiss = { deliveryRequest = null },
             onConfirmDelivery = { got, recType, pName, pId, pRel, aidItem, qty, unit, notes ->
                 viewModel.recordDelivery(
                     project = proj,
@@ -401,9 +451,10 @@ fun AlFajrMainShell(
                     aidItem = aidItem,
                     quantity = qty,
                     unit = unit,
-                    notes = notes
+                    notes = notes,
+                    preventDuplicateOverwrite = !entry.got && got
                 ) {
-                    deliveryEntry = null
+                    deliveryRequest = null
                 }
             }
         )
@@ -497,6 +548,16 @@ fun AlFajrMainShell(
                     pendingBackupImport = null
                 }
             }
+        )
+    }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = 76.dp, start = 12.dp, end = 12.dp)
         )
     }
 }

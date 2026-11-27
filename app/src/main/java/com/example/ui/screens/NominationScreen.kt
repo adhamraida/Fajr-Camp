@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -34,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -63,8 +66,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.logic.CampLogic
 import com.example.data.model.BenefitRecord
 import com.example.data.model.Family
@@ -90,6 +91,7 @@ fun NominationDialog(
     families: List<Family>,
     existingEntries: List<ProjectEntry>,
     historyByFamilyN: Map<Int, List<BenefitRecord>>,
+    isBusy: Boolean = false,
     onDismiss: () -> Unit,
     onApprove: (List<Family>) -> Unit
 ) {
@@ -178,12 +180,23 @@ fun NominationDialog(
         families.firstOrNull { it.n == config.startFamilyN }?.name
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    fun approveSelected() {
+        if (selectedNs.isEmpty() || isBusy) return
+        val candidateOrdered = candidates
+            .filter { it.family.n in selectedNs }
+            .map { it.family }
+        val candidateSet = candidateOrdered.map { it.n }.toSet()
+        val extraChosen = families.filter {
+            it.n in selectedNs && it.n !in candidateSet && it.n !in alreadyInProject
+        }
+        onApprove(candidateOrdered + extraChosen)
+    }
+
+    BackHandler(enabled = !isBusy) { onDismiss() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             modifier = Modifier
@@ -195,53 +208,78 @@ fun NominationDialog(
                     title = {
                         Column {
                             Text(
-                                text = if (config.manual) "بحث واختيار المستفيدين بالاسم" else "الترشيح العادل للمشروع",
-                                fontWeight = FontWeight.Bold
+                                text = if (config.manual) "بحث واختيار بالاسم" else "ترشيح المستفيدين",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                             Text(
                                 text = project.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) {
+                        IconButton(onClick = onDismiss, enabled = !isBusy) {
                             Icon(Icons.Rounded.Close, contentDescription = "رجوع")
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = { approveSelected() },
+                            enabled = selectedNs.isNotEmpty() && !isBusy,
+                            modifier = Modifier.testTag("top_approve_nomination_button")
+                        ) {
+                            Text(
+                                text = "حفظ (${selectedNs.size})",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 )
             },
             bottomBar = {
-                Surface(shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shadowElevation = 8.dp,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(14.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(50.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
                             Text("رجوع")
                         }
                         Button(
-                            onClick = {
-                                val candidateOrdered = candidates
-                                    .filter { it.family.n in selectedNs }
-                                    .map { it.family }
-                                val candidateSet = candidateOrdered.map { it.n }.toSet()
-                                val extraChosen = families.filter {
-                                    it.n in selectedNs && it.n !in candidateSet && it.n !in alreadyInProject
-                                }
-                                onApprove(candidateOrdered + extraChosen)
-                            },
-                            enabled = selectedNs.isNotEmpty(),
+                            onClick = { approveSelected() },
+                            enabled = selectedNs.isNotEmpty() && !isBusy,
                             modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
+                                .weight(1.45f)
+                                .height(48.dp)
                                 .testTag("approve_nomination_button")
                         ) {
-                            Text("اعتماد (${selectedNs.size})", fontWeight = FontWeight.Bold)
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("حفظ واعتماد (${selectedNs.size})", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -570,6 +608,24 @@ fun NominationDialog(
                                         }
                                     }
                                 )
+                            }
+                        }
+
+                        if (selectedNs.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(6.dp))
+                                Button(
+                                    onClick = { approveSelected() },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("inline_approve_nomination_button")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("حفظ واعتماد المستفيدين (${selectedNs.size})", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

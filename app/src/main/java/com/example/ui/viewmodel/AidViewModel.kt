@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -120,6 +121,9 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _deliveringEntryIds = MutableStateFlow<Set<String>>(emptySet())
+    val deliveringEntryIds: StateFlow<Set<String>> = _deliveringEntryIds.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -149,6 +153,12 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
         val isMaster = fbUser?.isEmailVerified == true &&
             fbUser.email.equals(CampLogic.MASTER_ADMIN_EMAIL, ignoreCase = true)
         isMaster || appUser?.userRole == UserRole.ADMIN
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val canDeliver: StateFlow<Boolean> = combine(_currentAppUser, _firebaseUser) { appUser, fbUser ->
+        val isMaster = fbUser?.isEmailVerified == true &&
+            fbUser.email.equals(CampLogic.MASTER_ADMIN_EMAIL, ignoreCase = true)
+        isMaster || appUser?.userRole == UserRole.ADMIN || appUser?.userRole == UserRole.DISTRIBUTOR
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val historyByFamilyN: StateFlow<Map<Int, List<BenefitRecord>>> = combine(_projects, _entries) { ps, es ->
@@ -265,7 +275,7 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
                         _currentAppUser.value = appUser
                     }
                     _isCheckingRole.value = false
-                    if (appUser != null && (appUser.userRole == UserRole.ADMIN || appUser.userRole == UserRole.VIEWER)) {
+                    if (appUser != null && appUser.userRole != UserRole.PENDING) {
                         startCampSync(appUser.userRole == UserRole.ADMIN)
                     } else {
                         stopCampSyncOnly()
@@ -326,6 +336,10 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
                         .catch { e -> _messages.tryEmit("تعذر مزامنة بيانات التسليم: ${e.localizedMessage}") }
                         .collect { snap ->
                             _entries.value = snap.items
+                            _syncBadge.value = _syncBadge.value.copy(
+                                fromCache = snap.fromCache,
+                                hasPendingWrites = snap.hasPendingWrites
+                            )
                         }
                 }
             )
@@ -508,34 +522,43 @@ class AidViewModel(application: Application) : AndroidViewModel(application) {
         quantity: Int,
         unit: String,
         notes: String,
+        preventDuplicateOverwrite: Boolean = false,
         onDone: () -> Unit = {}
     ) {
         val (uid, email) = actorInfo() ?: return
+        val actorName = _currentAppUser.value?.displayName.orEmpty()
+            .ifBlank { _firebaseUser.value?.displayName.orEmpty() }
+            .ifBlank { email.substringBefore('@') }
         val projEntries = _entries.value.filter { it.projectId == project.docId }
         viewModelScope.launch {
-            _isBusy.value = true
-            repository.recordDelivery(
-                project = project,
-                entry = entry,
-                currentProjectEntries = projEntries,
-                got = got,
-                recipientType = recipientType,
-                proxyName = proxyName,
-                proxyNationalId = proxyNationalId,
-                proxyRelation = proxyRelation,
-                aidItem = aidItem,
-                quantity = quantity,
-                unit = unit,
-                notes = notes,
-                actorUid = uid,
-                actorEmail = email
-            )
-                .onSuccess {
-                    _messages.tryEmit(if (got) "تم توثيق التسليم بنجاح" else "تم إلغاء حالة التسليم")
-                    onDone()
-                }
-                .onFailure { err -> _messages.tryEmit("تعذر تحديث التسليم: ${err.localizedMessage}") }
-            _isBusy.value = false
+            _deliveringEntryIds.update { it + entry.docId }
+            try {
+                repository.recordDelivery(
+                    project = project,
+                    entry = entry,
+                    currentProjectEntries = projEntries,
+                    got = got,
+                    recipientType = recipientType,
+                    proxyName = proxyName,
+                    proxyNationalId = proxyNationalId,
+                    proxyRelation = proxyRelation,
+                    aidItem = aidItem,
+                    quantity = quantity,
+                    unit = unit,
+                    notes = notes,
+                    actorUid = uid,
+                    actorEmail = email,
+                    actorName = actorName,
+                    preventDuplicateOverwrite = preventDuplicateOverwrite
+                )
+                    .onSuccess {
+                        _messages.tryEmit(if (got) "تم توثيق التسليم (${entry.familyName})" else "تم إلغاء حالة التسليم")
+                        onDone()
+                    }
+                    .onFailure { err -> _messages.tryEmit(err.localizedMessage ?: "تعذر تحديث التسليم") }
+            } finally {
+                _deliveringEntryIds.update { it - entry.docId }
+            }
         }
     }
 

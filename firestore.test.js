@@ -320,3 +320,236 @@ test("Extensible customFields, schemaVersion, and /app_settings preserve backwar
     })
   );
 });
+
+test("Distributor role: can read camp data, record deliveries with own uid, update project deliveredCount, and log audit; cannot edit families/projects or spoof uid", async () => {
+  const now = pastDate(10000);
+  const DISTRIBUTOR_UID = "distributor_uid_1";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(DISTRIBUTOR_UID).set({
+      uid: DISTRIBUTOR_UID,
+      email: "dist@example.com",
+      displayName: "موزع الميدان",
+      photoUrl: "",
+      role: "pending",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("families").doc("1").set({
+      n: 1,
+      name: "أسرة 1",
+      id: "803433101",
+      dob: "1990-01-01",
+      sex: "ذكر",
+      status: "متزوج",
+      wname: "",
+      wid: "",
+      wdob: "",
+      m: 2,
+      f: 2,
+      size: 4,
+      kids: [],
+      cat: "",
+      note: "",
+      tel: "598996253",
+      tel2: "",
+      updatedBy: MASTER_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("families").doc("2").set({
+      n: 2,
+      name: "أسرة 2",
+      id: "803433102",
+      dob: "1988-05-05",
+      sex: "ذكر",
+      status: "متزوج",
+      wname: "",
+      wid: "",
+      wdob: "",
+      m: 3,
+      f: 2,
+      size: 5,
+      kids: [],
+      cat: "",
+      note: "",
+      tel: "598996254",
+      tel2: "",
+      updatedBy: MASTER_EMAIL,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("projects").doc("proj_coop").set({
+      name: "توزيع طرود تعاوني",
+      date: "2026-11-27",
+      type: "طرود غذائية",
+      k: 2,
+      roundNumber: 1,
+      cycleName: "الدورة 1",
+      note: "",
+      tg: [],
+      mode: "prio",
+      totalBeneficiaries: 2,
+      deliveredCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("project_entries").doc("proj_coop_1").set({
+      projectId: "proj_coop",
+      familyDocId: "1",
+      familyN: 1,
+      familyName: "أسرة 1",
+      familyNationalId: "803433101",
+      familySize: 4,
+      got: false,
+      gotAt: "",
+      recipientType: "",
+      proxyName: "",
+      proxyNationalId: "",
+      proxyRelation: "",
+      aidItem: "طرود غذائية",
+      quantity: 1,
+      unit: "طرد",
+      notes: "",
+      addedAt: "2026-11-27",
+      updatedAt: now,
+    });
+    await db.collection("project_entries").doc("proj_coop_2").set({
+      projectId: "proj_coop",
+      familyDocId: "2",
+      familyN: 2,
+      familyName: "أسرة 2",
+      familyNationalId: "803433102",
+      familySize: 5,
+      got: false,
+      gotAt: "",
+      recipientType: "",
+      proxyName: "",
+      proxyNationalId: "",
+      proxyRelation: "",
+      aidItem: "طرود غذائية",
+      quantity: 1,
+      unit: "طرد",
+      notes: "",
+      addedAt: "2026-11-27",
+      updatedAt: now,
+    });
+  });
+
+  const masterDb = testEnv.authenticatedContext(MASTER_UID, {
+    email: MASTER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Master Admin promotes user to distributor
+  await assertSucceeds(
+    masterDb.collection("users").doc(DISTRIBUTOR_UID).update({
+      role: "distributor",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  const distDb = testEnv.authenticatedContext(DISTRIBUTOR_UID, {
+    email: "dist@example.com",
+    email_verified: true,
+  }).firestore();
+
+  // Distributor can read families/projects/entries
+  await assertSucceeds(distDb.collection("families").get());
+  await assertSucceeds(distDb.collection("projects").get());
+  await assertSucceeds(distDb.collection("project_entries").get());
+
+  // Distributor CANNOT edit family, project metadata, or delete entries
+  await assertFails(
+    distDb.collection("families").doc("1").update({ note: "hack", updatedAt: pastDate(500) })
+  );
+  await assertFails(
+    distDb.collection("projects").doc("proj_coop").update({ name: "renamed", updatedAt: pastDate(500) })
+  );
+  await assertFails(distDb.collection("project_entries").doc("proj_coop_1").delete());
+
+  // Distributor CANNOT spoof another user's deliveredByUid
+  await assertFails(
+    distDb.collection("project_entries").doc("proj_coop_2").update({
+      got: true,
+      gotAt: "2026-11-27",
+      recipientType: "SELF",
+      proxyName: "",
+      proxyNationalId: "",
+      proxyRelation: "",
+      aidItem: "طرود غذائية",
+      quantity: 1,
+      unit: "طرد",
+      notes: "",
+      deliveredTimestamp: pastDate(500),
+      deliveredByUid: MASTER_UID,
+      deliveredByEmail: MASTER_EMAIL,
+      deliveredByName: "Spoof",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Admin delivers entry 1 & updates deliveredCount -> 1
+  await assertSucceeds(
+    masterDb.collection("project_entries").doc("proj_coop_1").update({
+      got: true,
+      gotAt: "2026-11-27",
+      recipientType: "SELF",
+      proxyName: "",
+      proxyNationalId: "",
+      proxyRelation: "",
+      aidItem: "طرود غذائية",
+      quantity: 1,
+      unit: "طرد",
+      notes: "",
+      deliveredTimestamp: pastDate(500),
+      deliveredByUid: MASTER_UID,
+      deliveredByEmail: MASTER_EMAIL,
+      deliveredByName: "أدهم",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    masterDb.collection("projects").doc("proj_coop").update({
+      deliveredCount: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Distributor simultaneously delivers entry 2 & updates deliveredCount -> 2 + writes audit log
+  await assertSucceeds(
+    distDb.collection("project_entries").doc("proj_coop_2").update({
+      got: true,
+      gotAt: "2026-11-27",
+      recipientType: "SELF",
+      proxyName: "",
+      proxyNationalId: "",
+      proxyRelation: "",
+      aidItem: "طرود غذائية",
+      quantity: 1,
+      unit: "طرد",
+      notes: "",
+      deliveredTimestamp: pastDate(400),
+      deliveredByUid: DISTRIBUTOR_UID,
+      deliveredByEmail: "dist@example.com",
+      deliveredByName: "موزع الميدان",
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    distDb.collection("projects").doc("proj_coop").update({
+      deliveredCount: 2,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    distDb.collection("audit").doc("audit_dist_1").set({
+      uid: DISTRIBUTOR_UID,
+      email: "dist@example.com",
+      action: "تسليم للمستفيد نفسه",
+      target: "أسرة 2 · توزيع طرود تعاوني",
+      at: pastDate(400),
+    })
+  );
+});
+

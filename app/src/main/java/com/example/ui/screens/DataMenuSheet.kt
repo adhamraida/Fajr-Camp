@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,8 +59,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.excel.CampBackupImport
 import com.example.data.model.AppUser
 import com.example.data.model.AuditLog
@@ -255,12 +254,11 @@ fun AdminUsersDialog(
     onDismiss: () -> Unit,
     onUpdateRole: (AppUser, UserRole) -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler { onDismiss() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -291,7 +289,7 @@ fun AdminUsersDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "أي مستخدم جديد يسجل الدخول بحساب Google يظهر هنا بحالة «بانتظار الموافقة». اختر له «مدير» للتعديل أو «مشاهد» للقراءة فقط.",
+                            text = "أي مستخدم جديد يسجل الدخول بحساب Google يظهر هنا بحالة «بانتظار الموافقة». اختر له «موزّع» للمشاركة في تسليم المساعدات لحظياً، أو «مشاهد» للقراءة فقط، أو «مدير» للتحكم الكامل.",
                             style = MaterialTheme.typography.bodySmall,
                             color = FajrPrimary,
                             modifier = Modifier.padding(12.dp)
@@ -334,12 +332,14 @@ fun AdminUsersDialog(
                                     OutlinedButton(onClick = { menuOpen = true }) {
                                         val badgeColor = when (user.userRole) {
                                             UserRole.ADMIN -> SuccessGreen
+                                            UserRole.DISTRIBUTOR -> FajrPrimary
                                             UserRole.VIEWER -> FajrPrimary
                                             UserRole.PENDING -> FajrAmber
                                         }
                                         Text(
                                             text = when (user.userRole) {
                                                 UserRole.ADMIN -> "مدير"
+                                                UserRole.DISTRIBUTOR -> "موزّع (تسليم)"
                                                 UserRole.VIEWER -> "مشاهد"
                                                 UserRole.PENDING -> "بانتظار / موقوف"
                                             },
@@ -377,12 +377,11 @@ fun AuditLogDialog(
     onDismiss: () -> Unit
 ) {
     val formatter = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US) }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler { onDismiss() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),

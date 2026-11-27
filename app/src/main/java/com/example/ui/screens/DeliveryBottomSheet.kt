@@ -60,6 +60,7 @@ fun DeliveryBottomSheet(
     project: Project,
     entry: ProjectEntry,
     family: Family?,
+    initialRecipientType: RecipientType? = null,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onConfirmDelivery: (
@@ -75,9 +76,10 @@ fun DeliveryBottomSheet(
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var recipientType by remember(entry.docId) {
+    var recipientType by remember(entry.docId, initialRecipientType) {
         mutableStateOf(
-            if (entry.recipientType == RecipientType.PROXY.code) RecipientType.PROXY else RecipientType.SELF
+            initialRecipientType
+                ?: if (entry.recipientType == RecipientType.PROXY.code) RecipientType.PROXY else RecipientType.SELF
         )
     }
     var proxyName by remember(entry.docId) {
@@ -132,6 +134,15 @@ fun DeliveryBottomSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val deliverer = entry.deliveredByName.ifBlank { entry.deliveredByEmail }
+                    if (entry.got && deliverer.isNotBlank()) {
+                        Text(
+                            text = "تم التسليم سابقاً بواسطة: $deliverer (${entry.gotAt})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SuccessGreen
+                        )
+                    }
                 }
             }
 
